@@ -10,7 +10,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "general": {
         "timeout_seconds": 10,
         "verify_ssl": True,
-        "allow_redirects": True,
+        "allow_redirects": False,
         "user_agent": "api-security-tester/1.0",
         "headers": {},
     },
