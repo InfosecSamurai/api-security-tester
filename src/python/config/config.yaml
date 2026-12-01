@@ -1,7 +1,7 @@
 general:
   timeout_seconds: 10
   verify_ssl: true
-  allow_redirects: true
+  allow_redirects: false
   user_agent: "api-security-tester/1.0"
   headers: {}
 

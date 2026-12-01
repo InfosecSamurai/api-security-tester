@@ -3,12 +3,16 @@ from __future__ import annotations
 import time
 from typing import Any, Callable
 
+from core.outcomes import finalize_check
+from core.utils import normalize_base_url, validate_endpoints
+
 from vulnerabilities import broken_auth, rate_limiting, sensitive_data, sql_injection, xss
 
 
 class APIScanner:
     def __init__(self, target_url: str, config: dict[str, Any]):
-        self.target_url = target_url.rstrip("/")
+        self.target_url = normalize_base_url(target_url)
+        validate_endpoints(self.target_url, config)
         self.config = config
         self.vulnerability_checks: list[tuple[str, Callable[[str, dict[str, Any]], dict[str, Any]]]] = [
             ("sql_injection", sql_injection.check),
@@ -28,6 +32,8 @@ class APIScanner:
                 "checks_run": 0,
                 "findings": 0,
                 "errors": 0,
+                "potential_findings": 0,
+                "inconclusive": 0,
             },
         }
 
@@ -36,21 +42,23 @@ class APIScanner:
             if enabled_tests.get(check_name, True) is False:
                 continue
 
+            results["summary"]["checks_run"] += 1
             try:
-                result = check(self.target_url, self.config)
-                results["vulnerabilities"].append(result)
-                results["summary"]["checks_run"] += 1
-                if result.get("finding") is True:
-                    results["summary"]["findings"] += 1
-            except Exception as exc:  # keep full scan running even if one module fails
-                results["summary"]["errors"] += 1
-                results["vulnerabilities"].append({
-                    "name": check_name,
-                    "severity": "Unknown",
-                    "finding": False,
-                    "error": str(exc),
-                    "results": [],
+                result = finalize_check(check(self.target_url, self.config))
+            except Exception as exc:  # preserve attempted checks and continue
+                result = finalize_check({
+                    "name": check_name, "severity": "Unknown", "finding": False,
+                    "error": f"{type(exc).__name__}: check failed", "results": [],
                 })
+            results["vulnerabilities"].append(result)
+            results["summary"]["findings"] += int(result["finding"])
+            results["summary"]["potential_findings"] += int(result["potential_finding"])
+            results["summary"]["inconclusive"] += int(result["inconclusive"])
+            results["summary"]["errors"] += result["error_count"]
 
+        summary = results["summary"]
+        results["status"] = ("error" if summary["errors"] else
+                             "inconclusive" if summary["inconclusive"] or not summary["checks_run"] else
+                             "findings" if summary["findings"] or summary["potential_findings"] else "completed")
         results["summary"]["duration_seconds"] = round(time.time() - started, 2)
         return results

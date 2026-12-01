@@ -3,6 +3,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from core.outcomes import finalize_check
 from core.utils import build_url, get_request_options, make_api_request
 
 
@@ -12,46 +13,44 @@ def check(target_url: str, config: dict[str, Any]) -> dict[str, Any]:
     max_requests = int(rate_config.get("max_requests", 20))
     threshold = float(rate_config.get("threshold_seconds", 10))
     delay = float(rate_config.get("delay_seconds", 0.05))
-    request_options = get_request_options(config)
-
-    start_time = time.time()
-    request_count = 0
-    status_codes: list[int | None] = []
+    if max_requests <= 0 or threshold <= 0 or delay < 0:
+        raise ValueError("Rate limiting requires positive request/time bounds and nonnegative delay")
+    url = build_url(target_url, endpoint)
+    options = get_request_options(config)
+    started = time.monotonic()
+    attempts = []
     rate_limit_hit = False
-    last_response: dict[str, Any] = {}
-
-    while time.time() - start_time < threshold and request_count < max_requests:
-        last_response = make_api_request(
-            build_url(target_url, endpoint),
-            method="GET",
-            **request_options,
-        )
-        request_count += 1
-        status_codes.append(last_response.get("status_code"))
-
-        if last_response.get("status_code") == 429:
+    while time.monotonic() - started < threshold and len(attempts) < max_requests:
+        response = make_api_request(url, method="GET", **options)
+        code = response.get("status_code", 0)
+        attempt = {"status_code": code, "vulnerable": False, "status": "no_finding"}
+        if response.get("error"):
+            attempt.update(error=response["error"], status="error")
+        elif code == 429:
             rate_limit_hit = True
+        elif not 200 <= code < 300:
+            attempt["status"] = "inconclusive"
+        attempts.append(attempt)
+        # Do not continue bursting failing or nonexistent endpoints.
+        if rate_limit_hit or attempt["status"] in {"error", "inconclusive"}:
             break
-        if delay > 0:
+        if delay > 0 and len(attempts) < max_requests:
             time.sleep(delay)
-
-    elapsed = max(time.time() - start_time, 0.001)
-    vulnerable = not rate_limit_hit and request_count >= max_requests
-    results = [{
-        "endpoint": endpoint,
-        "requests_sent": request_count,
-        "time_elapsed": round(elapsed, 2),
-        "rate_limit_hit": rate_limit_hit,
-        "requests_per_second": round(request_count / elapsed, 2),
-        "last_status_code": last_response.get("status_code"),
-        "status_codes_seen": sorted({code for code in status_codes if code is not None}),
-        "vulnerable": vulnerable,
-    }]
-
-    return {
-        "name": "Rate Limiting",
-        "description": "Sends a bounded request burst and flags targets that never respond with HTTP 429.",
-        "severity": "Medium",
-        "finding": vulnerable,
-        "results": results,
+    elapsed = max(time.monotonic() - started, 0.001)
+    status = "no_finding" if rate_limit_hit else "inconclusive"
+    if len(attempts) == max_requests and all(a["status"] == "no_finding" for a in attempts) and not rate_limit_hit:
+        status = "potential"
+    overview = {
+        "endpoint": endpoint, "requests_sent": len(attempts), "time_elapsed": round(elapsed, 2),
+        "rate_limit_hit": rate_limit_hit, "requests_per_second": round(len(attempts) / elapsed, 2),
+        "last_status_code": attempts[-1]["status_code"] if attempts else None,
+        "status_codes_seen": sorted({a["status_code"] for a in attempts if a["status_code"]}),
+        "status": status, "vulnerable": False,
     }
+    # Keep the original aggregate at results[0]; attach each failed request once
+    # so shared accounting does not lose transport errors.
+    return finalize_check({
+        "name": "Rate Limiting", "severity": "Medium",
+        "description": "A bounded successful burst without HTTP 429 is only a potential rate-limit weakness.",
+        "results": [overview] + [a for a in attempts if a["status"] == "error"],
+    })

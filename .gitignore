@@ -46,3 +46,30 @@ venv.bak/
 
 # Misc
 .DS_Store
+
+# Virtual environments
+venv/
+venv_backup_*/
+.venv/
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# JavaScript
+node_modules/
+
+# Generated reports
+reports/
+
+# Credentials
+.env
+.env.*
+!.env.example
+
+# Windows metadata
+*:Zone.Identifier
+
+# Local validation evidence and transfer bundles
+release-artifacts/

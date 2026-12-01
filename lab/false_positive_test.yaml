@@ -1,0 +1,25 @@
+general:
+  timeout_seconds: 2
+  verify_ssl: true
+  allow_redirects: false
+
+tests:
+  sql_injection: true
+  xss: false
+  broken_auth: false
+  sensitive_data: true
+  rate_limiting: true
+
+sql_injection:
+  test_endpoint: "/server-error"
+  parameter: "input"
+
+sensitive_data:
+  endpoints:
+    - "/metadata"
+
+rate_limiting:
+  test_endpoint: "/nonexistent"
+  max_requests: 5
+  threshold_seconds: 5
+  delay_seconds: 0.1
